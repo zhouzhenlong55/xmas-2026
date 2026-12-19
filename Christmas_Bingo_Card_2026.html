@@ -36,6 +36,25 @@
     margin: 18px auto;
     padding: 0 12px;
   }
+  .player-row {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    margin-bottom: 12px;
+  }
+  .player-row input {
+    width: 100%;
+    max-width: 280px;
+    padding: 8px 12px;
+    border: 1.5px solid #d5cbb8;
+    border-radius: 8px;
+    font-size: 0.95rem;
+    text-align: center;
+    background: var(--white);
+    color: var(--dark-green);
+    font-weight: 600;
+  }
   .controls {
     display: flex;
     gap: 8px;
@@ -46,14 +65,22 @@
   button {
     border: none;
     border-radius: 8px;
-    padding: 10px 14px;
-    font-size: 0.9rem;
+    padding: 9px 13px;
+    font-size: 0.88rem;
     font-weight: 700;
     cursor: pointer;
     box-shadow: 0 2px 5px rgba(0,0,0,0.08);
+    transition: opacity 0.15s ease;
+  }
+  button:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
   }
   .btn-new { background: var(--crimson); color: var(--white); }
-  .btn-clear { background: var(--white); color: var(--dark-green); border: 1.5px solid var(--dark-green); }
+  .btn-lock { background: var(--dark-green); color: var(--white); }
+  .btn-lock.locked { background: var(--gold); color: var(--white); }
+  .btn-print { background: var(--white); color: var(--dark-green); border: 1.5px solid var(--dark-green); }
+  .btn-clear { background: var(--white); color: var(--crimson); border: 1.5px solid var(--crimson); }
   .card {
     background: var(--white);
     border: 3px solid var(--gold);
@@ -61,6 +88,21 @@
     padding: 10px;
     box-shadow: 0 4px 14px rgba(0,0,0,0.08);
   }
+  .card.locked-border {
+    border-color: var(--dark-green);
+  }
+  .lock-banner {
+    display: none;
+    background: var(--dark-green);
+    color: #f3d78c;
+    font-size: 0.8rem;
+    font-weight: 700;
+    padding: 5px 10px;
+    border-radius: 6px;
+    margin-bottom: 8px;
+    letter-spacing: 0.3px;
+  }
+  .lock-banner.visible { display: block; }
   .bingo-header {
     display: grid;
     grid-template-columns: repeat(5, 1fr);
@@ -117,7 +159,7 @@
     background: var(--white);
     border-radius: 10px;
     padding: 10px 14px;
-    font-size: 0.92rem;
+    font-size: 0.94rem;
     border: 1.5px solid #e0d8c8;
   }
   .status strong { color: var(--crimson); }
@@ -126,21 +168,65 @@
     font-size: 0.8rem;
     color: #666;
   }
+  .print-meta {
+    display: none;
+    margin-top: 10px;
+    font-size: 0.82rem;
+    color: #444;
+  }
+
+  /* Clean Print Styling */
+  @media print {
+    body {
+      background: #ffffff;
+      padding: 0;
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
+    }
+    header {
+      border-bottom: 4px solid var(--gold);
+      padding: 14px;
+    }
+    .controls, .lock-banner, .hint {
+      display: none !important;
+    }
+    .player-row input {
+      border: none;
+      border-bottom: 1.5px solid #888;
+      border-radius: 0;
+      font-size: 1.05rem;
+    }
+    .card {
+      box-shadow: none;
+      border: 3px solid var(--dark-green);
+      margin: 0 auto;
+    }
+    .print-meta {
+      display: block;
+    }
+  }
 </style>
 </head>
 <body>
 <header>
   <h1>&#127876; Christmas Bingo 2026 &#127873;</h1>
-  <p>Numbers 1&ndash;99 &bull; Tap squares to mark</p>
+  <p>Numbers 1&ndash;40 &bull; Tap squares to mark</p>
 </header>
 
 <div class="wrap">
-  <div class="controls">
-    <button class="btn-new" onclick="newCard()">&#128260; New Random Card</button>
-    <button class="btn-clear" onclick="clearMarks()">Clear Marks</button>
+  <div class="player-row">
+    <input type="text" id="playerName" placeholder="Enter your name (for keepsake print)" oninput="saveState()">
   </div>
 
-  <div class="card">
+  <div class="controls">
+    <button class="btn-lock" id="lockBtn" onclick="toggleLock()">&#128275; Lock Card</button>
+    <button class="btn-new" id="newBtn" onclick="newCard()">&#128260; New Card</button>
+    <button class="btn-clear" id="clearBtn" onclick="clearMarks()">Clear Marks</button>
+    <button class="btn-print" onclick="printCard()">&#128424; Print Card</button>
+  </div>
+
+  <div class="card" id="cardContainer">
+    <div class="lock-banner" id="lockBanner">&#128274; CARD LOCKED &mdash; Numbers protected from accidental reset</div>
     <div class="bingo-header">
       <div>B</div><div>I</div><div>N</div><div>G</div><div>O</div>
     </div>
@@ -148,16 +234,19 @@
   </div>
 
   <div class="status" id="status">Completed Lines: <strong>0</strong></div>
+  <div class="print-meta" id="printMeta"></div>
   <div class="hint">1st Line: +15 pts &bull; 2nd Line: +10 pts &bull; Extra: +5 ea &bull; Blackout: +20 pts</div>
 </div>
 
 <script>
-  const STORAGE_KEY = "xmas_bingo_2026_card_v1";
+  const STORAGE_KEY = "xmas_bingo_2026_card_v2_1to40";
+  const MAX_NUM = 40;
   let nums = [];
   let marked = [];
+  let locked = false;
 
   function generateNumbers() {
-    const pool = Array.from({ length: 99 }, (_, i) => i + 1);
+    const pool = Array.from({ length: MAX_NUM }, (_, i) => i + 1);
     for (let i = pool.length - 1; i > 0; i--) {
       const j = Math.floor(Math.random() * (i + 1));
       [pool[i], pool[j]] = [pool[j], pool[i]];
@@ -169,7 +258,8 @@
 
   function saveState() {
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify({ nums, marked }));
+      const playerName = document.getElementById("playerName").value;
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({ nums, marked, locked, playerName }));
     } catch (e) {}
   }
 
@@ -181,6 +271,10 @@
         if (Array.isArray(d.nums) && d.nums.length === 25 && Array.isArray(d.marked) && d.marked.length === 25) {
           nums = d.nums;
           marked = d.marked;
+          locked = Boolean(d.locked);
+          if (typeof d.playerName === "string") {
+            document.getElementById("playerName").value = d.playerName;
+          }
           return;
         }
       }
@@ -188,6 +282,7 @@
     nums = generateNumbers();
     marked = Array(25).fill(false);
     marked[12] = true;
+    locked = false;
     saveState();
   }
 
@@ -221,6 +316,7 @@
       };
       grid.appendChild(div);
     }
+
     const { count, allMarked } = countLines();
     const st = document.getElementById("status");
     if (allMarked) {
@@ -228,10 +324,43 @@
     } else {
       st.innerHTML = `Completed Lines: <strong>${count}</strong>`;
     }
+
+    // Update Lock UI
+    const lockBtn = document.getElementById("lockBtn");
+    const newBtn = document.getElementById("newBtn");
+    const clearBtn = document.getElementById("clearBtn");
+    const lockBanner = document.getElementById("lockBanner");
+    const cardContainer = document.getElementById("cardContainer");
+
+    if (locked) {
+      lockBtn.innerHTML = "&#128274; Locked (Unlock)";
+      lockBtn.classList.add("locked");
+      newBtn.disabled = true;
+      clearBtn.disabled = true;
+      lockBanner.classList.add("visible");
+      cardContainer.classList.add("locked-border");
+    } else {
+      lockBtn.innerHTML = "&#128275; Lock Card";
+      lockBtn.classList.remove("locked");
+      newBtn.disabled = false;
+      clearBtn.disabled = false;
+      lockBanner.classList.remove("visible");
+      cardContainer.classList.remove("locked-border");
+    }
+
+    const stamp = new Date().toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
+    document.getElementById("printMeta").textContent = `Christmas Games 2026 • Range 1–${MAX_NUM} • Printed ${stamp}`;
+  }
+
+  function toggleLock() {
+    locked = !locked;
+    saveState();
+    render();
   }
 
   function newCard() {
-    if (!confirm("Generate a brand new random Bingo card (1-99)?")) return;
+    if (locked) return;
+    if (!confirm("Generate a brand new random Bingo card (1–40)?")) return;
     nums = generateNumbers();
     marked = Array(25).fill(false);
     marked[12] = true;
@@ -240,10 +369,16 @@
   }
 
   function clearMarks() {
+    if (locked) return;
+    if (!confirm("Clear all marked squares on this card?")) return;
     marked = Array(25).fill(false);
     marked[12] = true;
     saveState();
     render();
+  }
+
+  function printCard() {
+    window.print();
   }
 
   loadState();
