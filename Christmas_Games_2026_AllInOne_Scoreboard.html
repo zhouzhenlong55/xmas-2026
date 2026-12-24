@@ -757,7 +757,14 @@
     a.click();
     URL.revokeObjectURL(url);
   }
-
+  
+window.addEventListener("storage", (e) => {
+  if (e.key === STORAGE_KEY) {
+    loadData();
+    render();
+  }
+});
+  
   loadData();
   render();
 </script>
